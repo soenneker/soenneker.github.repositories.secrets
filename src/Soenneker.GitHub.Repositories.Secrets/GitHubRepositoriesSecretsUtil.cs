@@ -36,13 +36,14 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
         {
             GitHubOpenApiClient client = await _gitHubClientUtil.Get(cancellationToken).NoSync();
 
-            var secrets = new List<ActionsSecret>();
+            List<ActionsSecret>? secrets = null;
             var page = 1;
             const int perPage = 100;
 
+            var endpoint = client.Repos[owner][repo].Actions.Secrets;
             while (true)
             {
-                ActionsListRepoSecrets200Response? response = await client.Repos[owner][repo].Actions.Secrets.GetAsync(requestConfiguration =>
+                ActionsListRepoSecrets200Response? response = await endpoint.GetAsync(requestConfiguration =>
                 {
                     requestConfiguration.QueryParameters.Page = page;
                     requestConfiguration.QueryParameters.PerPage = perPage;
@@ -51,7 +52,8 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
                 if (response?.Secrets == null || response.Secrets.Count == 0)
                     break;
 
-                secrets.AddRange(response.Secrets);
+                if (secrets == null) secrets = response.Secrets;
+                else secrets.AddRange(response.Secrets);
 
                 if (response.Secrets.Count < perPage)
                     break;
@@ -59,7 +61,7 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
                 page++;
             }
 
-            return secrets;
+            return secrets ?? [];
         }
         catch (Exception ex)
         {
@@ -74,14 +76,14 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
         {
             GitHubOpenApiClient client = await _gitHubClientUtil.Get(cancellationToken).NoSync();
 
-            var secrets = new List<ActionsSecret>();
+            List<ActionsSecret>? secrets = null;
             var page = 1;
             const int perPage = 100;
 
+            var endpoint = client.Repos[owner][repo].Actions.OrganizationSecrets;
             while (true)
             {
-                ActionsListRepoOrganizationSecrets200Response? response = await client.Repos[owner][repo]
-                    .Actions.OrganizationSecrets.GetAsync(requestConfiguration =>
+                ActionsListRepoOrganizationSecrets200Response? response = await endpoint.GetAsync(requestConfiguration =>
                     {
                         requestConfiguration.QueryParameters.Page = page;
                         requestConfiguration.QueryParameters.PerPage = perPage;
@@ -90,7 +92,8 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
                 if (response?.Secrets == null || response.Secrets.Count == 0)
                     break;
 
-                secrets.AddRange(response.Secrets);
+                if (secrets == null) secrets = response.Secrets;
+                else secrets.AddRange(response.Secrets);
 
                 if (response.Secrets.Count < perPage)
                     break;
@@ -98,7 +101,7 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
                 page++;
             }
 
-            return secrets;
+            return secrets ?? [];
         }
         catch (Exception ex)
         {
