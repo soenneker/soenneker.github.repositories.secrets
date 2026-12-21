@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Kiota.Abstractions;
 using Sodium;
 using Soenneker.Extensions.Arrays.Bytes;
 using Soenneker.Extensions.String;
@@ -41,13 +42,15 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
             const int perPage = 100;
 
             var endpoint = client.Repos[owner][repo].Actions.Secrets;
+            Action<RequestConfiguration<SecretsRequestBuilder.SecretsRequestBuilderGetQueryParameters>> configurePage = config =>
+            {
+                config.QueryParameters.Page = page;
+                config.QueryParameters.PerPage = perPage;
+            };
+
             while (true)
             {
-                ActionsListRepoSecrets200Response? response = await endpoint.GetAsync(requestConfiguration =>
-                {
-                    requestConfiguration.QueryParameters.Page = page;
-                    requestConfiguration.QueryParameters.PerPage = perPage;
-                }, cancellationToken).NoSync();
+                ActionsListRepoSecrets200Response? response = await endpoint.GetAsync(configurePage, cancellationToken).NoSync();
 
                 if (response?.Secrets == null || response.Secrets.Count == 0)
                     break;
@@ -55,7 +58,7 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
                 if (secrets == null) secrets = response.Secrets;
                 else secrets.AddRange(response.Secrets);
 
-                if (response.Secrets.Count < perPage)
+                if (response.Secrets.Count < perPage || response.TotalCount == secrets.Count)
                     break;
 
                 page++;
@@ -81,13 +84,15 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
             const int perPage = 100;
 
             var endpoint = client.Repos[owner][repo].Actions.OrganizationSecrets;
+            Action<RequestConfiguration<OrganizationSecretsRequestBuilder.OrganizationSecretsRequestBuilderGetQueryParameters>> configurePage = config =>
+            {
+                config.QueryParameters.Page = page;
+                config.QueryParameters.PerPage = perPage;
+            };
+
             while (true)
             {
-                ActionsListRepoOrganizationSecrets200Response? response = await endpoint.GetAsync(requestConfiguration =>
-                    {
-                        requestConfiguration.QueryParameters.Page = page;
-                        requestConfiguration.QueryParameters.PerPage = perPage;
-                    }, cancellationToken).NoSync();
+                ActionsListRepoOrganizationSecrets200Response? response = await endpoint.GetAsync(configurePage, cancellationToken).NoSync();
 
                 if (response?.Secrets == null || response.Secrets.Count == 0)
                     break;
@@ -95,7 +100,7 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
                 if (secrets == null) secrets = response.Secrets;
                 else secrets.AddRange(response.Secrets);
 
-                if (response.Secrets.Count < perPage)
+                if (response.Secrets.Count < perPage || response.TotalCount == secrets.Count)
                     break;
 
                 page++;
@@ -129,12 +134,7 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
         try
         {
             GitHubOpenApiClient client = await _gitHubClientUtil.Get(cancellationToken).NoSync();
-            ActionsPublicKey? response = await client.Repos[owner][repo].Actions.Secrets.PublicKey.GetAsync(cancellationToken: cancellationToken).NoSync();
-
-            if (response?.KeyId == null || response.Key == null)
-                throw new InvalidOperationException("GitHub did not return the repository secret encryption key.");
-
-            return (response.KeyId, response.Key);
+            return await ReadPublicKey(client.Repos[owner][repo].Actions.Secrets, cancellationToken).NoSync();
         }
         catch (Exception ex)
         {
@@ -143,11 +143,23 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
         }
     }
 
+    private static async ValueTask<(string KeyId, string Key)> ReadPublicKey(SecretsRequestBuilder endpoint, CancellationToken cancellationToken)
+    {
+        ActionsPublicKey? response = await endpoint.PublicKey.GetAsync(cancellationToken: cancellationToken).NoSync();
+
+        if (response?.KeyId == null || response.Key == null)
+            throw new InvalidOperationException("GitHub did not return the repository secret encryption key.");
+
+        return (response.KeyId, response.Key);
+    }
+
     public async ValueTask CreateOrUpdate(string owner, string repo, string name, string value, CancellationToken cancellationToken = default)
     {
         try
         {
-            (string keyId, string publicKey) = await GetPublicKey(owner, repo, cancellationToken).NoSync();
+            GitHubOpenApiClient client = await _gitHubClientUtil.Get(cancellationToken).NoSync();
+            var endpoint = client.Repos[owner][repo].Actions.Secrets;
+            (string keyId, string publicKey) = await ReadPublicKey(endpoint, cancellationToken).NoSync();
 
             byte[] publicKeyBytes = publicKey.ToBytesFromBase64();
 
@@ -155,15 +167,14 @@ public sealed class GitHubRepositoriesSecretsUtil : IGitHubRepositoriesSecretsUt
 
             string encryptedValue = encryptedBytes.ToBase64String();
 
-            GitHubOpenApiClient client = await _gitHubClientUtil.Get(cancellationToken).NoSync();
-
+            cancellationToken.ThrowIfCancellationRequested();
             var requestBody = new ActionsCreateOrUpdateRepoSecretRequest
             {
                 EncryptedValue = encryptedValue,
                 KeyId = keyId
             };
 
-            await client.Repos[owner][repo].Actions.Secrets[name].PutAsync(requestBody, cancellationToken: cancellationToken).NoSync();
+            await endpoint[name].PutAsync(requestBody, cancellationToken: cancellationToken).NoSync();
         }
         catch (Exception ex)
         {
